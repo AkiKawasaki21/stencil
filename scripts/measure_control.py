@@ -12,6 +12,13 @@ Wikipedia article ~800, so equal document counts would compare two wildly
 different volumes of text -- and since coverage at K >= 2 rises with corpus
 size, that alone would make the control look clean.
 
+One asymmetry survives token-matching and is worth naming: at equal token
+counts the control has ~100x MORE documents than the corpus, and more
+documents means more chances for a shingle to appear in K distinct ones. The
+bias therefore runs in the control's favour -- it should over-report, not
+under-report. A low control number despite that handicap is a stronger result,
+not a weaker one.
+
 Writes results/control_comparison.csv.
 """
 

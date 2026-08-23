@@ -2,7 +2,7 @@
 
 **In 500 SEC 10-K filings (43.8M tokens), 5.39% of input tokens sit inside
 spans repeated verbatim across at least two other filings. Arranged perfectly
-into a cached prefix, that is worth $4.24 of an $87.59 bill — a 4.8% saving.**
+into a cached prefix, that is worth $2.53 of an $87.59 bill — a 2.9% saving.**
 
 That is a smaller number than the idea deserves, and this README explains both
 why it is small and the one condition under which it stops being small.
@@ -22,29 +22,52 @@ Every figure here traces to a CSV in [`results/`](results/). Reproduce it with
 | Repeated across ≥ 10 docs | 1.32% | " |
 | Repeated across ≥ 100 docs | 0.01% | " |
 | Cost, no caching (Sonnet 5) | $87.59 | [`cost_summary.csv`](results/cost_summary.csv) |
-| Cost, ideal provider caching | $83.36 | " |
-| **Addressable saving** | **$4.24 (4.84%)** | " |
+| Cost, ideal provider caching (5m) | $85.06 | " |
+| **Addressable saving** | **$2.53 (2.89%)** | " |
+| Same, 1-hour cache window | $1.41 (1.61%) | " |
 
 Prices checked 2026-08-23 against
 [Anthropic](https://platform.claude.com/docs/en/about-claude/pricing) and
 [OpenAI](https://developers.openai.com/api/docs/pricing); see
-[`stencil/pricing.py`](stencil/pricing.py). The result is model-independent:
-Claude Sonnet 5 and gpt-5.6-terra both price input at $2.00/MTok and cache
-reads at $0.20/MTok, so both give the same 4.84%.
+[`stencil/pricing.py`](stencil/pricing.py). Sonnet 5 and gpt-5.6-terra both
+bill $2.00/MTok input and $0.20/MTok cached, but they are not interchangeable:
+Anthropic charges a 1.25x premium to *write* a 5-minute cache entry and OpenAI
+publishes no separate write price, so OpenAI comes out slightly ahead at 3.32%.
 
 ### Why the saving is so much smaller than the redundancy
 
-5.39% of tokens repeat, but the saving is 4.84% of *cost*, not 5.39% — and it
-would be wrong to quote even the gross figure as money saved. **Both providers
-already price a cache hit at 0.1x base input.** Eliminating a repeated token is
-therefore worth at most 0.9x its input price, and only if it was not already
-being cached. A write-up claiming "5.4% of tokens are boilerplate, worth $4.72"
-would be overstating the achievable win.
+Two reasons, and the second is the interesting one.
+
+**Cache hits are already cheap.** Both providers price a cache hit at 0.1x base
+input, so eliminating a repeated token is worth at most 0.9x its input price —
+and only if it was not already being cached. A write-up claiming "5.4% of
+tokens are boilerplate, worth $4.72" would be overstating the achievable win.
+
+**The repetition is pairwise, not universal.** Cache economics depend entirely
+on how *widely* a span repeats: shared content is written once whether two
+documents or four hundred use it, but it is read once versus 399 times. In this
+corpus ([`df_histogram.csv`](results/df_histogram.csv)) **68.8% of repeated
+tokens are shared by five documents or fewer**, 46% by exactly two, and the
+most widely shared span reaches only 101 of 500 filings. There is no universal
+prefix to hoist.
+
+This distinction is worth stating because the obvious cost model gets it wrong.
+Treating all repeated tokens as one shared prefix read by every document — the
+natural simplification — gave $4.24 (4.84%) on this same data. Pricing each
+span by its actual document frequency gives **$2.53 (2.89%)**. The simplified
+model overstated the saving by 68%.
 
 **stencil does not beat provider prompt caching. stencil is a way of reaching
 it.** The claim worth making is that the ideal prefix arrangement is unreachable
 by hand at corpus scale — not that there is a cheaper billing path. See
 [`PRIOR_ART.md`](PRIOR_ART.md) §3.
+
+Even $2.53 is a ceiling, not a forecast. The model does not charge for the
+minimum cacheable prefix length providers enforce (roughly a thousand tokens —
+most spans here are shorter, so they are not individually cacheable at all), nor
+for the fact that a cache entry must be a contiguous exact prefix, which in a
+corpus of small filer families means many distinct prefixes each read by few
+documents. Both push the real number down.
 
 ---
 
@@ -127,6 +150,13 @@ only proves the pipeline is not broken. At `W=8` — about six words — ordinar
 English recurs across any large body of prose, so whatever the control scores
 is the *generic-language floor*, and only the gap above it is corpus-specific
 boilerplate.
+
+One asymmetry survives token-matching and is worth naming: at equal token
+counts the control holds roughly 100x more documents than the corpus (a 10-K
+averages ~88,000 tokens, a Wikipedia article ~800), and more documents means
+more chances for a shingle to reach `K` distinct ones. **The bias runs in the
+control's favour** — it should over-report. A low control number despite that
+handicap is a stronger result, not a weaker one.
 
 ### Determinism
 

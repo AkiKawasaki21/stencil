@@ -11,6 +11,7 @@ Outputs:
     results/span_length_distribution.csv
     results/top_50_spans.txt            longest repeated spans, for eyeballing
     results/cost_summary.csv            naive / ideal-cache / addressable
+    results/df_histogram.csv            how widely each repeated token repeats
     results/coverage_vs_n.csv           coverage as a function of corpus size
 """
 
@@ -113,13 +114,19 @@ def write_top_spans(m, docs, path: Path, n: int = 50) -> None:
 
 
 def write_costs(m, path: Path) -> None:
+    """Price the corpus per document-frequency bucket.
+
+    K is a reporting threshold, not a pricing input: the cost model consumes
+    the full df histogram, because a span shared by 2 filings and one shared
+    by 400 are written to cache once each but read once versus 399 times.
+    """
     with path.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
         w.writerow(
             [
                 "model",
                 "vendor",
-                "k",
+                "cache_window",
                 "total_tokens",
                 "repeated_tokens",
                 "n_docs",
@@ -132,6 +139,7 @@ def write_costs(m, path: Path) -> None:
                 "source",
             ]
         )
+        repeated = sum(m.df_histogram.values())
         for name in (
             "claude-sonnet-5",
             "claude-opus-5",
@@ -142,28 +150,37 @@ def write_costs(m, path: Path) -> None:
         ):
             p = pricing.MODELS[name]
             src = pricing.SOURCE_ANTHROPIC if p.vendor == "anthropic" else pricing.SOURCE_OPENAI
-            for k in KS:
-                rep = m.covered_tokens(k)
+            for window in ("5m", "1h"):
                 naive = pricing.cost_naive(m.total_tokens, name)
-                ideal = pricing.cost_ideal_cache(m.total_tokens, rep, m.n_docs, name)
-                saving = pricing.addressable_saving(m.total_tokens, rep, m.n_docs, name)
+                ideal = pricing.cost_ideal_cache(m.total_tokens, m.df_histogram, name, window)
+                saving = pricing.addressable_saving(m.total_tokens, m.df_histogram, name, window)
                 w.writerow(
                     [
                         name,
                         p.vendor,
-                        k,
+                        window,
                         m.total_tokens,
-                        rep,
+                        repeated,
                         m.n_docs,
                         f"{naive:.2f}",
                         f"{ideal:.2f}",
                         f"{saving:.2f}",
                         f"{100 * saving / naive:.2f}" if naive else "0.00",
-                        f"{pricing.cost_gross_redundancy(rep, name):.2f}",
+                        f"{pricing.cost_gross_redundancy(repeated, name):.2f}",
                         pricing.PRICES_CHECKED,
                         src,
                     ]
                 )
+
+
+def write_df_histogram(m, path: Path) -> None:
+    """How WIDELY each repeated token repeats -- the input to the cost model."""
+    with path.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["document_frequency", "tokens_corpus_wide", "distinct_shared_tokens"])
+        for d in sorted(m.df_histogram):
+            n = m.df_histogram[d]
+            w.writerow([d, n, round(n / d)])
 
 
 def main() -> int:
@@ -196,6 +213,7 @@ def main() -> int:
     write_span_distribution(m, RESULTS_DIR / "span_length_distribution.csv")
     write_top_spans(m, docs, RESULTS_DIR / "top_50_spans.txt")
     write_costs(m, RESULTS_DIR / "cost_summary.csv")
+    write_df_histogram(m, RESULTS_DIR / "df_histogram.csv")
 
     print("coverage vs N...", file=sys.stderr)
     sizes = [n for n in (10, 25, 50, 100, 200, 350, 500) if n <= len(docs)]

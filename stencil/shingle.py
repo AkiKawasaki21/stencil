@@ -106,11 +106,30 @@ def coverage_mask(
     ``k`` distinct documents. Windows overlap (stride < w), so a covered run
     is the union of overlapping qualifying windows.
     """
-    mask = np.zeros(len(tokens), dtype=bool)
-    starts, buf = _window_starts(tokens, w, stride)
-    for s in starts:
-        if counts.get(_hash_window(buf, s, w), 0) >= k:
-            mask[s : s + w] = True
+    return coverage_mask_from_hashes(
+        len(tokens), shingle_hashes(tokens, w, stride), counts, k, w, stride
+    )
+
+
+def coverage_mask_from_hashes(
+    n_tokens: int,
+    hashes: np.ndarray,
+    counts: dict[int, int],
+    k: int,
+    w: int = DEFAULT_W,
+    stride: int = DEFAULT_STRIDE,
+) -> np.ndarray:
+    """As :func:`coverage_mask`, reusing hashes already computed for this doc.
+
+    Coverage is reported at several values of K. Hashing is the expensive part
+    and does not depend on K, so pass 2 hashes each document once and derives
+    every mask from that.
+    """
+    mask = np.zeros(n_tokens, dtype=bool)
+    for i, h in enumerate(hashes.tolist()):
+        if counts.get(h, 0) >= k:
+            start = i * stride
+            mask[start : start + w] = True
     return mask
 
 
@@ -121,3 +140,27 @@ def repeated_spans(mask: np.ndarray) -> list[tuple[int, int]]:
     padded = np.concatenate(([False], mask, [False]))
     edges = np.flatnonzero(padded[1:] != padded[:-1])
     return [(int(a), int(b)) for a, b in zip(edges[::2], edges[1::2], strict=True)]
+
+
+def max_df_per_token(
+    n_tokens: int,
+    hashes: np.ndarray,
+    counts: dict[int, int],
+    w: int = DEFAULT_W,
+    stride: int = DEFAULT_STRIDE,
+) -> np.ndarray:
+    """Per token position, the highest document-frequency of any window over it.
+
+    Coverage answers "does this token repeat at all". Pricing needs "how WIDELY
+    does it repeat", because a span shared by 2 documents and one shared by 400
+    are worth completely different amounts under cache pricing: the shared
+    content is written once either way, but read once versus 399 times.
+    """
+    out = np.zeros(n_tokens, dtype=np.int32)
+    for i, h in enumerate(hashes.tolist()):
+        df = counts.get(h, 0)
+        if df >= 2:
+            start = i * stride
+            window = out[start : start + w]
+            np.maximum(window, df, out=window)
+    return out

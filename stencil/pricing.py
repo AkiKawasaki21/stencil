@@ -81,38 +81,62 @@ def cost_naive(total_tokens: int, model: str = HEADLINE_MODEL) -> float:
 
 def cost_ideal_cache(
     total_tokens: int,
-    repeated_tokens: int,
-    n_docs: int,
+    df_histogram: dict[int, int],
     model: str = HEADLINE_MODEL,
     cache_window: str = "5m",
 ) -> float:
     """The honest baseline: provider prompt caching, arranged perfectly by hand.
 
-    Assumes the best case that caching can possibly give you — every repeated
-    token is hoisted into one shared prefix, written once, and read on all
-    ``n_docs - 1`` subsequent requests. Real pipelines do worse. If stencil
-    cannot beat this number it has no reason to exist.
+    Priced per document-frequency bucket, NOT from an aggregate redundancy
+    percentage. ``df_histogram`` maps document frequency d to the total number
+    of tokens corpus-wide that repeat across exactly d documents.
+
+    Why the distinction is not pedantic. A span shared by 2 filings and a span
+    shared by 400 both get written to cache once, but the first is read once
+    and the second 399 times. Treating all repeated tokens as one universal
+    prefix -- the obvious simplification -- assumes the second case everywhere
+    and materially overstates the saving on a corpus whose repetition is
+    concentrated in small filer families, which is exactly what the SEC 10-K
+    data turned out to be.
+
+    For each bucket: the shared content occupies ``H[d] / d`` distinct tokens.
+    Those are written once, then read by the remaining ``d - 1`` documents.
+
+    Two things this still does not charge for, both of which make it optimistic:
+
+      * Minimum cacheable prefix length. Providers refuse to cache a prefix
+        below roughly a thousand tokens, so the short spans that dominate this
+        corpus are not individually cacheable at all.
+      * Prefix heterogeneity. A cache entry must be a contiguous exact prefix,
+        so a document can only reuse an entry holding precisely the spans it
+        contains. With repetition spread across many small filer families,
+        that means many distinct prefixes, each read by few documents.
+
+    So the figure this returns is a FLOOR on cost and the saving derived from
+    it is a CEILING. The real achievable number is worse.
     """
     p = MODELS[model]
     write_price = p.cache_write_5m if cache_window == "5m" else p.cache_write_1h
     if write_price is None:
-        # Vendor publishes no separate write price; cached input is billed
-        # directly at the cache_read rate on first use.
+        # Vendor publishes no separate write price; first use bills as input.
         write_price = p.input
 
-    prefix = repeated_tokens // n_docs if n_docs else 0
-    unique_tokens = total_tokens - repeated_tokens
+    repeated = sum(df_histogram.values())
+    cost = (total_tokens - repeated) * p.input / TOKENS_PER_MTOK
 
-    write = prefix * write_price / TOKENS_PER_MTOK
-    reads = prefix * max(n_docs - 1, 0) * p.cache_read / TOKENS_PER_MTOK
-    unique = unique_tokens * p.input / TOKENS_PER_MTOK
-    return write + reads + unique
+    for d, tokens_at_d in df_histogram.items():
+        if d < 2:
+            cost += tokens_at_d * p.input / TOKENS_PER_MTOK
+            continue
+        unique = tokens_at_d / d
+        cost += unique * write_price / TOKENS_PER_MTOK
+        cost += (tokens_at_d - unique) * p.cache_read / TOKENS_PER_MTOK
+    return cost
 
 
 def addressable_saving(
     total_tokens: int,
-    repeated_tokens: int,
-    n_docs: int,
+    df_histogram: dict[int, int],
     model: str = HEADLINE_MODEL,
     cache_window: str = "5m",
 ) -> float:
@@ -128,7 +152,7 @@ def addressable_saving(
     would hand-craft. Any README sentence implying otherwise is wrong.
     """
     return cost_naive(total_tokens, model) - cost_ideal_cache(
-        total_tokens, repeated_tokens, n_docs, model, cache_window
+        total_tokens, df_histogram, model, cache_window
     )
 
 

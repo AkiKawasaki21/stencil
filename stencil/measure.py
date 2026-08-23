@@ -15,7 +15,8 @@ from stencil.shingle import (
     DEFAULT_STRIDE,
     DEFAULT_W,
     DocFrequency,
-    coverage_mask,
+    coverage_mask_from_hashes,
+    max_df_per_token,
     repeated_spans,
     shingle_hashes,
 )
@@ -53,6 +54,14 @@ class Measurement:
     n_distinct_shingles: int
     w: int
     stride: int
+    df_histogram: dict[int, int] = field(default_factory=dict)
+    """``{document_frequency: total tokens corpus-wide at that frequency}``.
+
+    Drives the cost model. A token at df=2 is shared by two filings; a token
+    at df=400 by four hundred. Those are worth wildly different amounts under
+    cache pricing, so the headline dollar figure cannot be computed from a
+    single aggregate coverage percentage.
+    """
 
     def covered_tokens(self, k: int) -> int:
         return sum(d.covered.get(k, 0) for d in self.per_doc)
@@ -85,13 +94,22 @@ def measure(
     """Pass 2: coverage per document at each K."""
     per_doc: list[DocCoverage] = []
     spans: dict[int, list[Span]] = {k: [] for k in ks}
+    df_hist: dict[int, int] = {}
     total = 0
 
     for doc_id, tokens in docs:
         cov = DocCoverage(doc_id=doc_id, n_tokens=len(tokens))
         total += len(tokens)
+        # Hashed once per document, not once per K: hashing dominates pass 2
+        # and does not depend on the threshold.
+        hashes = shingle_hashes(tokens, w, stride)
+
+        dfs = max_df_per_token(len(tokens), hashes, counts, w, stride)
+        for df_value, n in zip(*np.unique(dfs[dfs >= 2], return_counts=True), strict=True):
+            df_hist[int(df_value)] = df_hist.get(int(df_value), 0) + int(n)
+
         for k in ks:
-            mask = coverage_mask(tokens, counts, k, w, stride)
+            mask = coverage_mask_from_hashes(len(tokens), hashes, counts, k, w, stride)
             cov.covered[k] = int(mask.sum())
             if k == keep_spans_at_k:
                 spans[k].extend(Span(doc_id, s, e) for s, e in repeated_spans(mask))
@@ -105,6 +123,7 @@ def measure(
         n_distinct_shingles=n_distinct_shingles,
         w=w,
         stride=stride,
+        df_histogram=df_hist,
     )
 
 
