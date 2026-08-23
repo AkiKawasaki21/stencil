@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from concurrent.futures import ThreadPoolExecutor
 
 import httpx
 
@@ -28,6 +29,12 @@ from stencil.corpus import DATA_DIR, DiskCache, Document, sha256_of
 API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "stencil-research {email}"
 EXTRACT_BATCH = 20  # API caps exlimit at 20 for full plain-text extracts
+
+# A token-matched control against a 44M-token corpus needs ~58,000 articles.
+# Serially that measured ~40 articles/min: about a day. Requests are issued
+# through a small thread pool instead -- modest, well within ordinary API use,
+# and every response is still cached so a re-run does no network I/O at all.
+FETCH_CONCURRENCY = 8
 
 
 class WikipediaFetcher:
@@ -39,13 +46,17 @@ class WikipediaFetcher:
 
     name = "wikipedia"
 
-    def __init__(self, contact_email: str, seed: int = 20260823) -> None:
+    def __init__(
+        self, contact_email: str, seed: int = 20260823, concurrency: int = FETCH_CONCURRENCY
+    ) -> None:
         self.seed = seed
+        self.concurrency = concurrency
         self.cache = DiskCache(DATA_DIR, "wikipedia")
         self._client = httpx.Client(
             headers={"User-Agent": USER_AGENT.format(email=contact_email)},
             timeout=60.0,
             follow_redirects=True,
+            limits=httpx.Limits(max_connections=concurrency * 2),
         )
 
     def _get_json(self, key: str, params: dict) -> dict:
@@ -109,34 +120,42 @@ class WikipediaFetcher:
         """Yield articles until ``token_budget`` tokens have been produced.
 
         Token-matched to the corpus under test, so the comparison is fair.
+        Extract requests are issued concurrently but consumed in submission
+        order, so the resulting corpus does not depend on which request
+        happens to finish first.
         """
         used = 0
-        pool = 2_000
+        pool_size = 2_000
         seen: set[str] = set()
+
         while used < token_budget:
-            titles = [t for t in self._titles(pool) if t not in seen]
+            titles = [t for t in self._titles(pool_size) if t not in seen]
             if not titles:
-                pool *= 2
+                pool_size *= 2
                 continue
-            for i in range(0, len(titles), EXTRACT_BATCH):
-                chunk = titles[i : i + EXTRACT_BATCH]
+
+            chunks = [titles[i : i + EXTRACT_BATCH] for i in range(0, len(titles), EXTRACT_BATCH)]
+            for chunk in chunks:
                 seen.update(chunk)
-                for title, text in sorted(self._extracts(chunk).items()):
-                    if used >= token_budget:
-                        return
-                    if len(text) < 500:  # stubs carry no prose worth measuring
-                        continue
-                    used += len(encode(text))
-                    raw = text.encode("utf-8")
-                    yield Document(
-                        doc_id=title.replace("/", "_"),
-                        form_type="wikipedia",
-                        source_url=("https://en.wikipedia.org/wiki/" + title.replace(" ", "_")),
-                        raw_bytes=len(raw),
-                        sha256=sha256_of(raw),
-                        text=text,
-                    )
-            pool *= 2
+
+            with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+                for result in pool.map(self._extracts, chunks):
+                    for title, text in sorted(result.items()):
+                        if used >= token_budget:
+                            return
+                        if len(text) < 500:  # stubs carry no prose worth measuring
+                            continue
+                        used += len(encode(text))
+                        raw = text.encode("utf-8")
+                        yield Document(
+                            doc_id=title.replace("/", "_"),
+                            form_type="wikipedia",
+                            source_url="https://en.wikipedia.org/wiki/" + title.replace(" ", "_"),
+                            raw_bytes=len(raw),
+                            sha256=sha256_of(raw),
+                            text=text,
+                        )
+            pool_size *= 2
 
     def close(self) -> None:
         self._client.close()
