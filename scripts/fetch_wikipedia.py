@@ -22,8 +22,17 @@ from stencil.corpus import RESULTS_DIR  # noqa: E402
 from stencil.tokenize import encode  # noqa: E402
 from stencil.wikipedia import WikipediaFetcher  # noqa: E402
 
-FIELDS = ["doc_id", "form_type", "entity_id", "filed_date", "source_url",
-          "raw_bytes", "text_bytes", "n_tokens", "sha256"]
+FIELDS = [
+    "doc_id",
+    "form_type",
+    "entity_id",
+    "filed_date",
+    "source_url",
+    "raw_bytes",
+    "text_bytes",
+    "n_tokens",
+    "sha256",
+]
 
 
 def edgar_token_total() -> int:
@@ -37,8 +46,9 @@ def edgar_token_total() -> int:
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--tokens", type=int, default=0, help="token budget")
-    ap.add_argument("--match-corpus", action="store_true",
-                    help="match the EDGAR corpus token count exactly")
+    ap.add_argument(
+        "--match-corpus", action="store_true", help="match the EDGAR corpus token count exactly"
+    )
     ap.add_argument("--email", default=os.environ.get("STENCIL_CONTACT_EMAIL", ""))
     args = ap.parse_args()
 
@@ -61,14 +71,23 @@ def main() -> int:
                 nt = len(encode(doc.text))
                 n += 1
                 total += nt
-                w.writerow({"doc_id": doc.doc_id, "form_type": doc.form_type,
-                            "entity_id": "", "filed_date": "",
-                            "source_url": doc.source_url, "raw_bytes": doc.raw_bytes,
-                            "text_bytes": doc.text_bytes, "n_tokens": nt,
-                            "sha256": doc.sha256})
+                w.writerow(
+                    {
+                        "doc_id": doc.doc_id,
+                        "form_type": doc.form_type,
+                        "entity_id": "",
+                        "filed_date": "",
+                        "source_url": doc.source_url,
+                        "raw_bytes": doc.raw_bytes,
+                        "text_bytes": doc.text_bytes,
+                        "n_tokens": nt,
+                        "sha256": doc.sha256,
+                    }
+                )
                 if n % 250 == 0:
-                    print(f"  {n} articles, {total:,}/{budget:,} tokens",
-                          file=sys.stderr, flush=True)
+                    print(
+                        f"  {n} articles, {total:,}/{budget:,} tokens", file=sys.stderr, flush=True
+                    )
     finally:
         fetcher.close()
     print(f"{n} articles, {total:,} tokens -> {out}", file=sys.stderr)

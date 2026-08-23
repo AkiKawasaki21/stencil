@@ -1,0 +1,37 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Sync
+        run: uv sync --extra dev
+
+      - name: Lint
+        run: |
+          uv run ruff check .
+          uv run ruff format --check .
+
+      - name: Test
+        run: uv run pytest -q
+
+      # The measurement's product claim is determinism. Asserting it inside
+      # the test suite is not enough: PYTHONHASHSEED randomisation only shows
+      # up across process boundaries, so the suite is run twice under
+      # different seeds and the results compared.
+      - name: Determinism (cross-process hashing)
+        run: |
+          PYTHONHASHSEED=0     uv run pytest -q tests/test_shingle.py
+          PYTHONHASHSEED=99991 uv run pytest -q tests/test_shingle.py

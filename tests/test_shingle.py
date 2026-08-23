@@ -106,7 +106,9 @@ def test_cross_document_repeats_do_count():
 def test_coverage_is_empty_when_nothing_repeats():
     df = DocFrequency()
     for doc_id in range(5):
-        df.add(doc_id, shingle_hashes(_tokens(range(doc_id * 1000, doc_id * 1000 + 300)), W, STRIDE))
+        df.add(
+            doc_id, shingle_hashes(_tokens(range(doc_id * 1000, doc_id * 1000 + 300)), W, STRIDE)
+        )
     counts = df.counts()
     toks = _tokens(range(300))
     assert coverage_mask(toks, counts, k=2, w=W, stride=STRIDE).sum() == 0
@@ -152,7 +154,9 @@ def test_coverage_threshold_is_respected():
     for doc_id in range(5):
         df.add(doc_id, shingle_hashes(_tokens(shared), W, STRIDE))
     for doc_id in range(5, 20):
-        df.add(doc_id, shingle_hashes(_tokens(range(doc_id * 1000, doc_id * 1000 + 200)), W, STRIDE))
+        df.add(
+            doc_id, shingle_hashes(_tokens(range(doc_id * 1000, doc_id * 1000 + 200)), W, STRIDE)
+        )
     counts = df.counts()
     toks = _tokens(shared)
     assert coverage_mask(toks, counts, k=5, w=W, stride=STRIDE).sum() > 0

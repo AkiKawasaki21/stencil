@@ -44,16 +44,18 @@ def main() -> int:
     out = RESULTS_DIR / "sensitivity_w.csv"
     with out.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["window_w", "stride", "distinct_shingles"]
-                   + [f"pct_covered_k{k}" for k in KS])
+        w.writerow(["window_w", "stride", "distinct_shingles"] + [f"pct_covered_k{k}" for k in KS])
         for win, stride in WINDOWS:
             df = build_doc_frequency(docs, win, stride)
             m = measure(docs, df.counts(), ks=KS, w=win, stride=stride, keep_spans_at_k=-1)
             row = [win, stride, len(df)] + [f"{100 * m.coverage(k):.4f}" for k in KS]
             w.writerow(row)
-            print(f"  W={win:<4} stride={stride:<3} "
-                  + "  ".join(f"K={k}:{100 * m.coverage(k):6.2f}%" for k in KS),
-                  file=sys.stderr, flush=True)
+            print(
+                f"  W={win:<4} stride={stride:<3} "
+                + "  ".join(f"K={k}:{100 * m.coverage(k):6.2f}%" for k in KS),
+                file=sys.stderr,
+                flush=True,
+            )
     print(f"-> {out}", file=sys.stderr)
     return 0
 

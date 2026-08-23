@@ -55,7 +55,7 @@ def test_accession_normalisation():
 
 def test_accession_missing_raises():
     with pytest.raises(ValueError, match="no accession"):
-        IndexRow("10-K", "1", "2025-01-01", "edgar/data/1/garbage.txt").accession
+        _ = IndexRow("10-K", "1", "2025-01-01", "edgar/data/1/garbage.txt").accession
 
 
 def test_split_submission_picks_the_primary_document():
