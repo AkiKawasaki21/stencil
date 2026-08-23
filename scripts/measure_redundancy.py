@@ -40,19 +40,32 @@ TOKEN_CACHE = DATA_DIR / "tokens"
 
 
 def load_corpus(manifest: Path, namespace: str, is_html: bool) -> list[tuple[str, np.ndarray]]:
-    """Rebuild the corpus from the manifest and the on-disk cache. No network."""
+    """Rebuild the corpus from the manifest and the on-disk cache. No network.
+
+    The token cache is consulted BEFORE extraction, not after. Extraction is
+    the expensive step -- stripping HTML and inline XBRL from 500 filings of
+    ~2 MB each costs about two minutes -- and it is pure overhead once the
+    tokens it produced are already on disk.
+    """
     cache = DiskCache(DATA_DIR, namespace)
+    token_dir = TOKEN_CACHE / namespace
     docs: list[tuple[str, np.ndarray]] = []
+
     with manifest.open(encoding="utf-8") as fh:
         for row in csv.DictReader(fh):
+            doc_id = row["doc_id"]
+            cached = token_dir / f"{doc_id}.npy"
+            if cached.exists():
+                docs.append((doc_id, np.load(cached)))
+                continue
+
             raw = cache.get(row["source_url"])
             if not raw:
                 continue
             text = raw.decode("utf-8", errors="replace")
             if is_html:
                 text = primary_html_to_text(text)
-            tokens = encode_cached(text, TOKEN_CACHE / namespace, row["doc_id"])
-            docs.append((row["doc_id"], tokens))
+            docs.append((doc_id, encode_cached(text, token_dir, doc_id)))
     return docs
 
 
