@@ -141,22 +141,42 @@ worthless.
   [`tests/test_shingle.py`](tests/test_shingle.py).
 - **Negative control.** Unrelated Wikipedia prose, matched on *token count*
   rather than article count, because coverage rises with corpus size and a
-  smaller control would look clean for the wrong reason. Results in
+  smaller control would look clean for the wrong reason. Full results in
   [`control_comparison.csv`](results/control_comparison.csv).
 
-The control matters most at small `W`. At `W=32` a verbatim 32-token collision
-between unrelated articles is essentially impossible, so a near-zero control
-only proves the pipeline is not broken. At `W=8` — about six words — ordinary
-English recurs across any large body of prose, so whatever the control scores
-is the *generic-language floor*, and only the gap above it is corpus-specific
-boilerplate.
+Both corpora at 1,780,196 tokens (1,994 articles vs 21 filings):
 
-One asymmetry survives token-matching and is worth naming: at equal token
-counts the control holds roughly 100x more documents than the corpus (a 10-K
-averages ~88,000 tokens, a Wikipedia article ~800), and more documents means
-more chances for a shingle to reach `K` distinct ones. **The bias runs in the
-control's favour** — it should over-report. A low control number despite that
-handicap is a stronger result, not a weaker one.
+| W | stride | EDGAR | control | gap | ratio |
+|---:|---:|---:|---:|---:|---:|
+| 8 | 4 | 12.07% | 2.33% | 9.73pp | 5.2x |
+| 16 | 8 | 2.96% | 0.62% | 2.35pp | 4.8x |
+| 32 | 8 | 1.43% | 0.35% | 1.08pp | 4.1x |
+| 64 | 8 | 0.80% | 0.20% | 0.60pp | 4.0x |
+
+Two things follow.
+
+**The tripwire passes.** Unrelated prose scores 0.35% at the default window,
+nowhere near the ~40% that would mean the measurement was broken. The control
+is not *zero*, and should not be — ordinary English does recur verbatim.
+
+**The window sensitivity is a property of the method, not of SEC filings.** The
+EDGAR-to-control ratio holds at 4–5x across a 15x swing in the raw percentages.
+So the 21x range in the sensitivity table above is mostly the shingle window
+behaving as shingle windows do on any prose; the corpus-specific signal is a
+stable multiple above that floor. That is a more useful thing to know than any
+single percentage, and it is why the control matters more at `W=8` — where an
+eight-token window is about six words and ordinary phrasing recurs freely —
+than at `W=32`, where a verbatim collision between unrelated articles is
+essentially impossible.
+
+Two limits on this comparison, both stated rather than buried. The control is
+1.78M tokens against the corpus's 43.8M, so it caps the matched comparison at
+21 filings rather than 500 — it validates the method, not the magnitude of the
+headline. And at equal token counts the control holds ~100x more documents than
+the corpus (a 10-K averages ~88,000 tokens, a Wikipedia article ~800), and more
+documents means more chances for a shingle to reach `K` distinct ones. **That
+bias runs in the control's favour** — it should over-report. A low control
+number despite the handicap is a stronger result, not a weaker one.
 
 ### Determinism
 
@@ -203,7 +223,7 @@ uv sync --extra dev
 python scripts/fetch_edgar.py --limit 500 --email you@example.com
 python scripts/measure_redundancy.py
 python scripts/sensitivity.py
-python scripts/fetch_wikipedia.py --tokens 10000000 --email you@example.com
+python scripts/fetch_wikipedia.py --tokens 1780000 --email you@example.com
 python scripts/measure_control.py
 ```
 

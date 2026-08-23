@@ -74,17 +74,42 @@ def main() -> int:
         budgets.append(ceiling)
 
     out = RESULTS_DIR / "control_comparison.csv"
+    matched = budgets[-1]
     with out.open("w", newline="", encoding="utf-8") as fh:
         w = csv.writer(fh)
-        w.writerow(["corpus", "n_docs", "n_tokens", "k", "pct_covered"])
+        w.writerow(["corpus", "window_w", "stride", "n_docs", "n_tokens", "k", "pct_covered"])
+
+        # Curve at the default window, so the corpora can be compared at every
+        # token count they share.
+        print("\ncoverage vs corpus size (W=32, stride=8):", file=sys.stderr)
         for label, docs in (("edgar-10k", edgar), ("wikipedia-control", control)):
             for n_docs, n_tokens, cov in coverage_vs_tokens(docs, budgets, k=2):
-                w.writerow([label, n_docs, n_tokens, 2, f"{100 * cov:.4f}"])
+                w.writerow([label, 32, 8, n_docs, n_tokens, 2, f"{100 * cov:.4f}"])
                 print(
                     f"  {label:<18} {n_tokens:>12,} tokens  {100 * cov:6.2f}%",
                     file=sys.stderr,
                     flush=True,
                 )
+
+        # Window sweep at the largest matched size. This is the comparison
+        # that separates corpus boilerplate from ordinary English.
+        print(f"\nwindow sweep, both corpora at {matched:,} tokens:", file=sys.stderr)
+        print(f"  {'W':>4} {'stride':>7} {'edgar':>9} {'control':>9} {'gap':>9}", file=sys.stderr)
+        for win, stride in WINDOWS:
+            scores = {}
+            for label, docs in (("edgar-10k", edgar), ("wikipedia-control", control)):
+                n_docs, n_tokens, cov = next(
+                    iter(coverage_vs_tokens(docs, [matched], k=2, w=win, stride=stride))
+                )
+                scores[label] = cov
+                w.writerow([label, win, stride, n_docs, n_tokens, 2, f"{100 * cov:.4f}"])
+            gap = scores["edgar-10k"] - scores["wikipedia-control"]
+            print(
+                f"  {win:>4} {stride:>7} {100 * scores['edgar-10k']:>8.2f}% "
+                f"{100 * scores['wikipedia-control']:>8.2f}% {100 * gap:>8.2f}%",
+                file=sys.stderr,
+                flush=True,
+            )
 
     if control_tokens < edgar_tokens:
         print(
