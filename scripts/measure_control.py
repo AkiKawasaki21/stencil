@@ -29,6 +29,16 @@ from stencil.measure import coverage_vs_tokens  # noqa: E402
 
 BUDGETS = [100_000, 500_000, 1_000_000, 5_000_000, 10_000_000, 20_000_000, 43_796_134]
 
+# The sweep matters more than any single point. At W=32 a verbatim 32-token
+# match between unrelated articles is essentially impossible by chance, so the
+# control is near-zero whatever the corpus says -- it confirms the pipeline is
+# not broken, but it cannot tell us the EDGAR number is meaningful. At W=8 it
+# can: an 8-token window is about six words, short enough that ordinary
+# English ("in accordance with the terms of") recurs across any large body of
+# prose. Whatever the control scores at a given W is the generic-language
+# floor; only the gap above it is corpus-specific boilerplate.
+WINDOWS = [(8, 4), (16, 8), (32, 8), (64, 8)]
+
 
 def main() -> int:
     import importlib.util

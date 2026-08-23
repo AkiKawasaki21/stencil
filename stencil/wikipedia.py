@@ -19,6 +19,8 @@ The reasoning is right; the specification is not quite, for two reasons.
 from __future__ import annotations
 
 import json
+import threading
+import time
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 
@@ -31,10 +33,34 @@ USER_AGENT = "stencil-research {email}"
 EXTRACT_BATCH = 20  # API caps exlimit at 20 for full plain-text extracts
 
 # A token-matched control against a 44M-token corpus needs ~58,000 articles.
-# Serially that measured ~40 articles/min: about a day. Requests are issued
-# through a small thread pool instead -- modest, well within ordinary API use,
-# and every response is still cached so a re-run does no network I/O at all.
-FETCH_CONCURRENCY = 8
+# Serially that measured ~40 articles/min: about a day. Requests go through a
+# small thread pool instead, and every response is cached so a re-run does no
+# network I/O at all.
+#
+# Wikipedia is a free public resource with no commercial rate-limit tier, so
+# this errs toward polite: 8 concurrent workers earned a 429 from the `random`
+# endpoint, so the pool is 4, all requests share one rate limiter, and 429 or
+# 5xx backs off exponentially and honours Retry-After.
+FETCH_CONCURRENCY = 4
+MAX_REQUESTS_PER_SECOND = 8.0
+MAX_RETRIES = 5
+
+
+class _RateLimiter:
+    """Shared minimum spacing between requests across all worker threads."""
+
+    def __init__(self, per_second: float) -> None:
+        self._min_interval = 1.0 / per_second
+        self._lock = threading.Lock()
+        self._next_at = 0.0
+
+    def acquire(self) -> None:
+        with self._lock:
+            now = time.monotonic()
+            wait = max(0.0, self._next_at - now)
+            self._next_at = max(now, self._next_at) + self._min_interval
+        if wait:
+            time.sleep(wait)
 
 
 class WikipediaFetcher:
@@ -58,14 +84,33 @@ class WikipediaFetcher:
             follow_redirects=True,
             limits=httpx.Limits(max_connections=concurrency * 2),
         )
+        self._limiter = _RateLimiter(MAX_REQUESTS_PER_SECOND)
 
     def _get_json(self, key: str, params: dict) -> dict:
+        """Cached GET with backoff. Returns {} if the API keeps refusing."""
         if (hit := self.cache.get(key)) is not None:
             return json.loads(hit)
-        resp = self._client.get(API, params=params)
-        resp.raise_for_status()
-        self.cache.put(key, resp.content)
-        return resp.json()
+
+        for attempt in range(MAX_RETRIES):
+            self._limiter.acquire()
+            try:
+                resp = self._client.get(API, params=params)
+            except httpx.HTTPError:
+                time.sleep(2**attempt)
+                continue
+
+            if resp.status_code in (429, 500, 502, 503, 504):
+                retry_after = resp.headers.get("Retry-After")
+                delay = float(retry_after) if (retry_after or "").isdigit() else 2**attempt
+                time.sleep(delay)
+                continue
+
+            resp.raise_for_status()
+            self.cache.put(key, resp.content)
+            return resp.json()
+
+        # Give up on this batch rather than abort a long run for one refusal.
+        return {}
 
     def _titles(self, n: int) -> list[str]:
         """Cached list of random article titles; stable across runs."""
@@ -74,7 +119,9 @@ class WikipediaFetcher:
             return json.loads(hit)
 
         titles: list[str] = []
+        stalled = 0
         while len(titles) < n:
+            before = len(titles)
             data = self._get_json(
                 f"random:{self.seed}:{len(titles)}",
                 {
@@ -85,7 +132,13 @@ class WikipediaFetcher:
                     "format": "json",
                 },
             )
-            titles.extend(p["title"] for p in data["query"]["random"])
+            titles.extend(p["title"] for p in data.get("query", {}).get("random", []))
+            if len(titles) == before:
+                stalled += 1
+                if stalled >= 3:
+                    break  # API is refusing; work with what we have
+            else:
+                stalled = 0
         titles = titles[:n]
         self.cache.put(key, json.dumps(titles).encode())
         return titles
