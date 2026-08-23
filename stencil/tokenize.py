@@ -35,8 +35,12 @@ def encode_cached(text: str, cache_dir: Path, doc_id: str) -> np.ndarray:
     if path.exists():
         return np.load(path)
     tokens = encode(text)
-    tmp = path.with_suffix(".npy.tmp")
-    np.save(tmp, tokens)
+    # np.save() appends ".npy" unless the name already ends in it, so the temp
+    # file is written through an open handle -- otherwise the atomic rename
+    # below has nothing to move.
+    tmp = path.with_name(path.name + ".tmp")
+    with tmp.open("wb") as fh:
+        np.save(fh, tokens)
     tmp.replace(path)
     return tokens
 

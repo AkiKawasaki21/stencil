@@ -173,3 +173,17 @@ def test_repeated_spans_handles_edges():
     assert repeated_spans(np.array([1, 1, 0, 1], dtype=bool)) == [(0, 2), (3, 4)]
     assert repeated_spans(np.zeros(5, dtype=bool)) == []
     assert repeated_spans(np.ones(5, dtype=bool)) == [(0, 5)]
+
+
+def test_token_cache_roundtrip(tmp_path):
+    """Regression: np.save() appends .npy unless written through a handle,
+    which silently broke the atomic rename in encode_cached."""
+    from stencil.tokenize import encode, encode_cached
+
+    text = "Item 1A. Risk Factors. We are subject to risks and uncertainties."
+    first = encode_cached(text, tmp_path, "doc-1")
+    assert (tmp_path / "doc-1.npy").exists()
+    assert not list(tmp_path.glob("*.tmp*")), "temp file left behind"
+    # Second call must hit the cache and return identical tokens.
+    assert np.array_equal(first, encode_cached(text, tmp_path, "doc-1"))
+    assert np.array_equal(first, encode(text))

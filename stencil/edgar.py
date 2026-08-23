@@ -227,23 +227,50 @@ class EdgarFetcher:
         That is deterministic and reproducible, which matters more here than
         statistical randomness: a stranger re-running this must get the same
         corpus. The sampling bias is recorded in the README.
+
+        Deduplicated twice over, because EDGAR lists the same document more
+        than once and a duplicate is trivially 100% redundant against itself:
+
+          by accession -- a COMBINED filing (e.g. American Electric Power and
+            its utility subsidiaries) is one 10-K covering several
+            registrants, and form.idx carries one row per registrant CIK, all
+            pointing at the same accession and the same document.
+
+          by sha256 -- catches the remainder: distinct accessions whose
+            primary document is byte-identical.
+
+        Measured on a 456-row sample before this guard existed: 13 duplicate
+        hashes, and one CIK appearing 6 times. Left in, those inflate the
+        headline number with a document's similarity to a copy of itself.
         """
+        seen_accessions: set[str] = set()
+        seen_hashes: set[str] = set()
+
         for row in self.index_rows():
             if limit <= 0:
                 return
+            if row.accession in seen_accessions:
+                continue
+            seen_accessions.add(row.accession)
+
             got = self._fetch_text(row)
             if not got:
                 continue
             url, text, raw = got
             if not text.strip():
                 continue
+
+            digest = sha256_of(raw)
+            if digest in seen_hashes:
+                continue
+            seen_hashes.add(digest)
             limit -= 1
             yield Document(
                 doc_id=row.accession_dashed,
                 form_type=row.form_type,
                 source_url=url,
                 raw_bytes=len(raw),
-                sha256=sha256_of(raw),
+                sha256=digest,
                 text=text,
                 filed_date=row.filed_date,
                 entity_id=row.cik,
