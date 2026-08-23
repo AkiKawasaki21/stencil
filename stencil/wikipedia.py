@@ -200,6 +200,13 @@ class WikipediaFetcher:
                             continue
                         used += len(encode(text))
                         raw = text.encode("utf-8")
+                        source_url = "https://en.wikipedia.org/wiki/" + title.replace(" ", "_")
+                        # Also cache under the article URL. Extracts arrive in
+                        # batches of 20 keyed by API query, but the manifest
+                        # records one row per article and load_corpus looks
+                        # documents up by source_url -- without this the whole
+                        # control reloads as zero documents.
+                        self.cache.put(source_url, raw)
                         yield Document(
                             doc_id=title.replace("/", "_"),
                             form_type="wikipedia",

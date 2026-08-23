@@ -29,3 +29,21 @@ def test_rate_limiter_is_shared_across_threads():
         list(pool.map(lambda _: limiter.acquire(), range(8)))
     elapsed = time.monotonic() - start
     assert elapsed >= 0.3, f"8 concurrent acquires took {elapsed:.3f}s; limiter not shared"
+
+
+def test_articles_are_cached_under_their_source_url(tmp_path, monkeypatch):
+    """Regression: extracts arrive in batches keyed by API query, but the
+    manifest records one row per article and load_corpus resolves documents by
+    source_url. Without a per-article cache entry the whole control reloads as
+    zero documents -- silently, since an empty corpus is not an error."""
+    from stencil import wikipedia as wk
+
+    fetcher = wk.WikipediaFetcher.__new__(wk.WikipediaFetcher)
+    fetcher.cache = wk.DiskCache(tmp_path, "wikipedia")
+    fetcher.concurrency = 1
+    monkeypatch.setattr(fetcher, "_titles", lambda n: ["Some Article"])
+    monkeypatch.setattr(fetcher, "_extracts", lambda titles: {"Some Article": "x" * 900})
+
+    docs = list(fetcher.fetch_until_tokens(10, lambda t: [0] * len(t)))
+    assert len(docs) == 1
+    assert fetcher.cache.get(docs[0].source_url) == b"x" * 900
