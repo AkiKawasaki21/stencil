@@ -27,6 +27,7 @@ from stencil.corpus import DATA_DIR, DiskCache, Document, sha256_of
 
 API = "https://en.wikipedia.org/w/api.php"
 USER_AGENT = "stencil-research {email}"
+EXTRACT_BATCH = 20  # API caps exlimit at 20 for full plain-text extracts
 
 
 class WikipediaFetcher:
@@ -78,23 +79,31 @@ class WikipediaFetcher:
         self.cache.put(key, json.dumps(titles).encode())
         return titles
 
-    def _extract(self, title: str) -> str:
+    def _extracts(self, titles: list[str]) -> dict[str, str]:
+        """Plain-text extracts for up to EXTRACT_BATCH titles in one request.
+
+        Batched because a token-matched control against a 44M-token corpus
+        needs tens of thousands of articles, and one request per article would
+        take hours. The API caps `exlimit` at 20 for full extracts.
+        """
+        key = "extracts:" + "|".join(sorted(titles))
         data = self._get_json(
-            f"extract:{title}",
+            key,
             {
                 "action": "query",
                 "prop": "extracts",
                 "explaintext": 1,
-                "titles": title,
+                "exlimit": EXTRACT_BATCH,
+                "titles": "|".join(titles),
                 "format": "json",
                 "redirects": 1,
             },
         )
-        pages = data.get("query", {}).get("pages", {})
-        for page in pages.values():
-            if text := page.get("extract"):
-                return text
-        return ""
+        out: dict[str, str] = {}
+        for page in data.get("query", {}).get("pages", {}).values():
+            if (text := page.get("extract")) and (title := page.get("title")):
+                out[title] = text
+        return out
 
     def fetch_until_tokens(self, token_budget: int, encode) -> Iterator[Document]:
         """Yield articles until ``token_budget`` tokens have been produced.
@@ -102,26 +111,32 @@ class WikipediaFetcher:
         Token-matched to the corpus under test, so the comparison is fair.
         """
         used = 0
-        batch = 500
+        pool = 2_000
+        seen: set[str] = set()
         while used < token_budget:
-            titles = self._titles(batch)
-            for title in titles:
-                if used >= token_budget:
-                    return
-                text = self._extract(title)
-                if len(text) < 500:  # stubs carry no prose worth measuring
-                    continue
-                used += len(encode(text))
-                raw = text.encode("utf-8")
-                yield Document(
-                    doc_id=title.replace("/", "_"),
-                    form_type="wikipedia",
-                    source_url=f"https://en.wikipedia.org/wiki/{title.replace(' ', '_')}",
-                    raw_bytes=len(raw),
-                    sha256=sha256_of(raw),
-                    text=text,
-                )
-            batch *= 2
+            titles = [t for t in self._titles(pool) if t not in seen]
+            if not titles:
+                pool *= 2
+                continue
+            for i in range(0, len(titles), EXTRACT_BATCH):
+                chunk = titles[i : i + EXTRACT_BATCH]
+                seen.update(chunk)
+                for title, text in sorted(self._extracts(chunk).items()):
+                    if used >= token_budget:
+                        return
+                    if len(text) < 500:  # stubs carry no prose worth measuring
+                        continue
+                    used += len(encode(text))
+                    raw = text.encode("utf-8")
+                    yield Document(
+                        doc_id=title.replace("/", "_"),
+                        form_type="wikipedia",
+                        source_url=("https://en.wikipedia.org/wiki/" + title.replace(" ", "_")),
+                        raw_bytes=len(raw),
+                        sha256=sha256_of(raw),
+                        text=text,
+                    )
+            pool *= 2
 
     def close(self) -> None:
         self._client.close()

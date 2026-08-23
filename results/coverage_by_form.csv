@@ -1,0 +1,2 @@
+corpus,n_docs,total_tokens,distinct_shingles,window_w,stride,pct_covered_k2,pct_covered_k10,pct_covered_k100,covered_tokens_k2,covered_tokens_k10,covered_tokens_k100
+edgar-10k,500,43796134,5305230,32,8,5.3873,1.3189,0.0074,2359408,577648,3232
