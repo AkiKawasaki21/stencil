@@ -130,3 +130,42 @@ def coverage_vs_n(
         df = build_doc_frequency(subset, w, stride)
         m = measure(subset, df.counts(), ks=(k,), w=w, stride=stride, keep_spans_at_k=-1)
         yield n, m.coverage(k)
+
+
+def prefix_to_tokens(
+    docs: list[tuple[str, np.ndarray]], token_budget: int
+) -> list[tuple[str, np.ndarray]]:
+    """The shortest document prefix whose total token count reaches the budget."""
+    out, total = [], 0
+    for doc in docs:
+        if total >= token_budget:
+            break
+        out.append(doc)
+        total += len(doc[1])
+    return out
+
+
+def coverage_vs_tokens(
+    docs: list[tuple[str, np.ndarray]],
+    budgets: Iterable[int],
+    k: int = 2,
+    w: int = DEFAULT_W,
+    stride: int = DEFAULT_STRIDE,
+) -> Iterator[tuple[int, int, float]]:
+    """Coverage at K as a function of CORPUS SIZE IN TOKENS.
+
+    Token count, not document count, is the right x-axis for comparing two
+    corpora: 10-K filings average ~88k tokens and Wikipedia articles ~800, so
+    equal document counts would compare wildly unequal amounts of text. Equal
+    token counts is the only comparison where a difference in the result means
+    a difference in the text.
+
+    Yields ``(n_docs, n_tokens, coverage)``.
+    """
+    for budget in budgets:
+        subset = prefix_to_tokens(docs, budget)
+        if not subset:
+            continue
+        df = build_doc_frequency(subset, w, stride)
+        m = measure(subset, df.counts(), ks=(k,), w=w, stride=stride, keep_spans_at_k=-1)
+        yield len(subset), m.total_tokens, m.coverage(k)

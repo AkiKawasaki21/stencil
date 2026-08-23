@@ -1,0 +1,83 @@
+#!/usr/bin/env python3
+"""Compare EDGAR against the negative control at MATCHED TOKEN COUNTS.
+
+    python scripts/measure_control.py
+
+The tripwire from CLAUDE.md 4.4: unrelated prose must show low cross-document
+redundancy. If 100 random Wikipedia articles came back at 40%, the measurement
+would be broken and every number in this repo void.
+
+Matched on tokens rather than documents. A 10-K averages ~88,000 tokens and a
+Wikipedia article ~800, so equal document counts would compare two wildly
+different volumes of text -- and since coverage at K >= 2 rises with corpus
+size, that alone would make the control look clean.
+
+Writes results/control_comparison.csv.
+"""
+
+from __future__ import annotations
+
+import csv
+import os
+import sys
+from pathlib import Path
+
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+from stencil.corpus import RESULTS_DIR  # noqa: E402
+from stencil.measure import coverage_vs_tokens  # noqa: E402
+
+BUDGETS = [100_000, 500_000, 1_000_000, 5_000_000, 10_000_000, 20_000_000, 43_796_134]
+
+
+def main() -> int:
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "mr", Path(__file__).with_name("measure_redundancy.py")
+    )
+    mr = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mr)
+
+    control_manifest = RESULTS_DIR / "control_manifest.csv"
+    if not control_manifest.exists():
+        print("run scripts/fetch_wikipedia.py first", file=sys.stderr)
+        return 1
+
+    edgar = mr.load_corpus(RESULTS_DIR / "corpus_manifest.csv", "edgar", is_html=True)
+    control = mr.load_corpus(control_manifest, "wikipedia", is_html=False)
+    edgar_tokens = sum(len(t) for _, t in edgar)
+    control_tokens = sum(len(t) for _, t in control)
+    print(f"edgar   : {len(edgar):>6} docs  {edgar_tokens:>12,} tokens", file=sys.stderr)
+    print(f"control : {len(control):>6} docs  {control_tokens:>12,} tokens", file=sys.stderr)
+
+    ceiling = min(edgar_tokens, control_tokens)
+    budgets = [b for b in BUDGETS if b <= ceiling] or [ceiling]
+    if budgets[-1] < ceiling:
+        budgets.append(ceiling)
+
+    out = RESULTS_DIR / "control_comparison.csv"
+    with out.open("w", newline="", encoding="utf-8") as fh:
+        w = csv.writer(fh)
+        w.writerow(["corpus", "n_docs", "n_tokens", "k", "pct_covered"])
+        for label, docs in (("edgar-10k", edgar), ("wikipedia-control", control)):
+            for n_docs, n_tokens, cov in coverage_vs_tokens(docs, budgets, k=2):
+                w.writerow([label, n_docs, n_tokens, 2, f"{100 * cov:.4f}"])
+                print(
+                    f"  {label:<18} {n_tokens:>12,} tokens  {100 * cov:6.2f}%",
+                    file=sys.stderr,
+                    flush=True,
+                )
+
+    if control_tokens < edgar_tokens:
+        print(
+            f"\nNOTE: control is smaller than the corpus ({control_tokens:,} vs "
+            f"{edgar_tokens:,} tokens); comparison capped at {ceiling:,}.",
+            file=sys.stderr,
+        )
+    print(f"-> {out}", file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

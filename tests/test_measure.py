@@ -87,3 +87,35 @@ def test_spans_are_recorded_for_the_report():
 def test_empty_corpus_does_not_divide_by_zero():
     m = measure([], {}, ks=(2,))
     assert m.coverage(2) == 0.0 and m.total_tokens == 0
+
+
+def test_prefix_to_tokens_reaches_the_budget():
+    from stencil.measure import prefix_to_tokens
+
+    docs = [(f"d{i}", np.zeros(100, dtype=np.uint32)) for i in range(10)]
+    assert sum(len(t) for _, t in prefix_to_tokens(docs, 250)) >= 250
+    assert len(prefix_to_tokens(docs, 250)) == 3
+    assert prefix_to_tokens(docs, 0) == []
+    assert len(prefix_to_tokens(docs, 10_000)) == 10  # budget beyond corpus
+
+
+def test_coverage_vs_tokens_compares_corpora_on_equal_text():
+    """Equal token counts, not equal document counts: 10-Ks average ~88k
+    tokens and Wikipedia articles ~800, so doc-matching compares wildly
+    unequal amounts of text."""
+    from stencil.measure import coverage_vs_tokens
+
+    shared = list(range(400))
+    repetitive = [
+        (f"r{i}", np.asarray(shared + list(range(9000 + i * 400, 9400 + i * 400)), dtype=np.uint32))
+        for i in range(20)
+    ]
+    unrelated = [
+        (f"u{i}", np.arange(100_000 + i * 800, 100_000 + (i + 1) * 800, dtype=np.uint32))
+        for i in range(20)
+    ]
+    budget = 8_000
+    rep = list(coverage_vs_tokens(repetitive, [budget]))[0]
+    unr = list(coverage_vs_tokens(unrelated, [budget]))[0]
+    assert rep[1] == unr[1] == 8_000, "corpora were not token-matched"
+    assert rep[2] > 0.3 and unr[2] == 0.0
