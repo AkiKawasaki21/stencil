@@ -7,6 +7,9 @@ into a cached prefix, that is worth $2.53 of an $87.59 bill — a 2.9% saving.**
 That is a smaller number than the idea deserves, and this README explains both
 why it is small and the one condition under which it stops being small.
 
+[Move the slider in the browser](https://aleksav.tech/papers/stencil) to see how
+the share changes with the length of a match.
+
 Every figure here traces to a CSV in [`results/`](results/). Reproduce it with
 `python scripts/fetch_edgar.py && python scripts/measure_redundancy.py`.
 
@@ -258,4 +261,4 @@ the case for building it rests on the concentration finding above rather than
 on the corpus-wide average. See [`CLAUDE.md`](CLAUDE.md) for the full brief and
 [`PRIOR_ART.md`](PRIOR_ART.md) for what is and is not novel here.
 
-MIT licensed.
+MIT licensed. Made by [Aleksa Vujosevic](https://aleksav.tech).
